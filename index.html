@@ -6,50 +6,133 @@
 <link rel="icon" href="data:,">
 <style>
   body {margin:0;background:#050505;display:grid;place-items:center;height:100vh;height:100dvh}
-  main {position:relative;width:min(100vw,56.25vh);width:min(100vw,56.25dvh);aspect-ratio:9/16}
-  img,canvas {position:absolute;inset:0;width:100%;height:100%}
-  canvas {opacity:0;transition:opacity .45s}
-  [data-ready] canvas {opacity:1}
+  canvas {width:min(100vw,56.25vh);width:min(100vw,56.25dvh);height:auto;cursor:pointer;touch-action:manipulation}
 </style>
-<main>
-  <img src="preview.webp" fetchpriority="high" alt="Ramo de doce tulipanes rosados dibujados con letras, envuelto en papel y atado con un lazo rosa">
-  <canvas width="1080" height="1920" aria-hidden="true"></canvas>
-</main>
+<canvas width="1080" height="1920" tabindex="0" role="button"
+  aria-label="Doce tulipanes rosados hechos de letras. Pulsa para volver a formar el ramo."></canvas>
 <script type="module">
-  const worker = new Worker("worker.js");
-  const background = new Image();
-  background.src = "light.webp";
-  const output = new Promise((resolve, reject) => {
-    worker.onerror = reject;
-    worker.onmessage = ({data}) => data.error ? reject(data.error) : resolve(data.cells);
-  });
-  try {
-    const [cells, bytes] = await Promise.all([
-      output, fetch("glyphs.bin").then(r => r.arrayBuffer()), background.decode()
-    ]);
-    const atlas = new Uint8Array(bytes);
-    if (cells.length !== 216*214*4 || !atlas.length) throw Error("Datos incompletos");
-    const ctx = document.querySelector("canvas").getContext("2d");
-    ctx.drawImage(background,0,0);
-    const frame = ctx.getImageData(0,0,1080,1920);
-    const pixels = frame.data;
-    for (let i=0; i<cells.length; i+=4) {
-      if (!cells[i+3]) continue;
-      const x = (i/4 % 216)*5, y = Math.floor(i/864)*9;
-      let glyph = cells[i+3]*45;
-      for (let dx=0; dx<5; dx++) for (let dy=0; dy<9 && y+dy<1920; dy++) {
-        const offset = ((y+dy)*1080+x+dx)*4;
-        const gray = atlas[glyph++];
-        for (let c=0;c<3;c++) pixels[offset+c] = Math.max(pixels[offset+c], (gray*cells[i+c]+255)>>8);
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const bg = new Image();
+bg.src = "light.webp";
+async function binary(name) {
+  const response = await fetch(name);
+  if (!response.ok) throw Error(name);
+  return new Uint8Array(await response.arrayBuffer());
+}
+const [atlas, initial] = await Promise.all([binary("glyphs.bin"), binary("start.bin"), bg.decode()]);
+const poses = [], pieces = [];
+function paint(cells, first=false) {
+  const layer = document.createElement("canvas");
+  layer.width=1080; layer.height=1920;
+  const brush=layer.getContext("2d"), frame=brush.createImageData(1080,1920);
+  const pixels=frame.data;
+  for (let i=0; i<cells.length; i+=4) {
+    if (!cells[i+3]) continue;
+    const x=(i/4%216)*5, y=Math.floor(i/864)*9;
+    if(first) pieces.push({x,y,delay:(1720-y)*.0013+Math.random()*.62,
+      drift:(Math.random()-.5)*800, lift:100+Math.random()*420});
+    let glyph=cells[i+3]*45;
+    for(let dx=0;dx<5;dx++) for(let dy=0;dy<9 && y+dy<1920;dy++) {
+      const offset=((y+dy)*1080+x+dx)*4, gray=atlas[glyph++];
+      for(let c=0;c<3;c++) pixels[offset+c]=(gray*cells[i+c]+255)>>8;
+      pixels[offset+3]=255;
+    }
+  }
+  brush.putImageData(frame,0,0);
+  layer.letters=cells.reduce((n,v,i)=>n+(i%4===3 && v>0),0);
+  return layer;
+}
+poses[4]=paint(initial,true);
+const worker=new Worker("worker.js");
+let bloomStart;
+worker.onmessage=({data})=>{
+  if(data.error) { console.error(data.error); return; }
+  poses[data.phase]=paint(data.cells);
+  canvas.dataset.poses=poses.filter(Boolean).length;
+  if(poses.filter(Boolean).length===5) bloomStart=performance.now();
+};
+const rand=Math.random, sin=Math.sin;
+const petals=Array.from({length:32},(_,i)=>({
+  x:i%2?rand()*285:795+rand()*285, y:rand()*2050, v:68+rand()*98,
+  phase:rand()*6.28, size:14+rand()*15
+}));
+const dust=Array.from({length:65},()=>[rand()*1080,rand()*1920,rand()*7]);
+function fall(t,front) {
+  for(const p of petals) {
+    if((p.size>23)!==front) continue;
+    const a=p.phase+t*1.45;
+    ctx.save();
+    ctx.translate(p.x+95*sin(a*.63), (p.y+t*p.v)%2050-65);
+    ctx.rotate(a+.6*sin(a));
+    ctx.scale(.28+.72*Math.abs(sin(a*.81)),1);
+    ctx.fillStyle=front?"#ff92aacc":"#db728599";
+    ctx.beginPath();
+    const r=p.size;
+    ctx.moveTo(0,r);
+    ctx.bezierCurveTo(-r,r*.35,-r,-r,0,-r*.8);
+    ctx.bezierCurveTo(r,-r*1.2,r,.5*r,0,r);
+    ctx.fill();
+    ctx.fillStyle="#ffe8dccc"; ctx.font="bold 11px monospace";
+    ctx.fillText("petal",-15,2);
+    ctx.restore();
+  }
+}
+let start=performance.now(), last=0;
+function replay(){start=performance.now()}
+canvas.onclick=replay;
+canvas.onkeydown=e=>{if(e.key==="Enter"||e.key===" ") replay()};
+function animate(now) {
+  requestAnimationFrame(animate);
+  if(now-last<30) return;
+  last=now;
+  const t=(now-start)/1000;
+  ctx.drawImage(bg,0,0);
+  for(const [x,y,a] of dust){
+    ctx.globalAlpha=.45+.4*sin(t*2+a);
+    ctx.fillStyle="#ffdb97";
+    ctx.fillRect(x+20*sin(t+a),(y+1920-t*12%1920)%1920,3,3);
+  }
+  ctx.globalAlpha=1;
+  fall(t,false);
+  let letters=0, bloom=96;
+  ctx.globalCompositeOperation="lighter";
+  if(t<3.95) {
+    // Assemble the actual glyphs from the bow up to the tips of the flowers.
+    for(const p of pieces){
+      const u=(t-p.delay)/1.1;
+      if(u<=0) continue;
+      letters++;
+      const k=Math.max(0,1-u)**3;
+      ctx.globalAlpha=Math.min(1,u*3);
+      ctx.drawImage(poses[4],p.x,p.y,5,9,p.x+p.drift*k,p.y+p.lift*k,5,9);
+    }
+    ctx.globalAlpha=1;
+  } else {
+    const age=bloomStart ? Math.max(0,Math.min(now-bloomStart,(t-3.95)*1000)) : 0;
+    const phase=2+2*Math.cos(age*.00075), lo=Math.floor(phase);
+    const wind=Math.min(1,t-3.95)*(26*sin(t*1.36)+8*sin(t*2.1));
+    // The knot stays anchored while the flower heads follow the breeze.
+    bloom=Math.round(24*phase);
+    for(const [index,weight] of [[lo,1-phase+lo],[lo+1,phase-lo]]) {
+      if(!weight) continue;
+      letters+=weight*poses[index].letters;
+      ctx.globalAlpha=weight;
+      for(let y=0;y<1920;y+=12) {
+        const bend=Math.max(0,1-y/1310);
+        ctx.drawImage(poses[index],0,y,1080,12,wind*bend*bend,y,1080,12);
       }
     }
-    ctx.putImageData(frame,0,0);
-    document.querySelector("main").dataset.ready = "python";
-    performance.mark("ramo");
-  } catch (error) {
-    console.error("Se mantiene la vista previa:", error);
-  } finally {
-    worker.terminate();
+    ctx.globalAlpha=1;
   }
+  ctx.globalCompositeOperation="source-over";
+  fall(t,true);
+  ctx.font="25px Consolas,monospace";
+  ctx.fillStyle="#bebebe";
+  ctx.fillText("diamondart.dev",56,1758);
+  ctx.fillStyle="#828282";
+  ctx.fillText(`tulips 12   bloom ${bloom}%`,56,1796);
+  ctx.fillText(`letters ${Math.round(letters).toLocaleString("en-US")}`,56,1834);
+}
+requestAnimationFrame(animate);
 </script>
 </html>

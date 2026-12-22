@@ -35,7 +35,7 @@ DUST_COUNT = 70
 DUST_SIZE = 24
 RAY_LIGHT = 0.30
 
-PETAL_COUNT = 30
+PETAL_COUNT = 0
 PETAL_SIZE = (0.17, 0.30)
 
 CHAR_SIZE = 9
@@ -505,4 +505,9 @@ class WebPainter:
 
         return np.dstack((color, char)).astype(np.uint8).tobytes()
 
-WebPainter().draw()
+artist = WebPainter()
+flowers = artist.scene.bouquet
+opened = flowers.open.copy()
+def pose(amount):
+    flowers.open = opened * amount
+    return artist.draw()

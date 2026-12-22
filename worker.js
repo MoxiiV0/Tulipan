@@ -9,9 +9,13 @@ async function render() {
     }),
     py.loadPackage("numpy")
   ]);
-  const result = py.runPython(source);
-  const cells = result.toJs().slice();
-  result.destroy();
-  postMessage({cells}, [cells.buffer]);
+  py.runPython(source);
+  for (const phase of [4, 0, 2, 1, 3]) {
+    const result = py.runPython(`pose(${phase / 4})`);
+    const cells = result.toJs().slice();
+    result.destroy();
+    postMessage({phase,cells}, [cells.buffer]);
+  }
+  close();
 }
 render().catch(error => postMessage({error: String(error)}));
