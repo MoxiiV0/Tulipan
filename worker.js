@@ -10,7 +10,8 @@ async function render() {
     py.loadPackage("numpy")
   ]);
   py.runPython(source);
-  for (const phase of [4, 0, 2, 1, 3]) {
+  // The fully open pose is already in start.bin for the initial animation.
+  for (const phase of [0, 2, 1, 3]) {
     const result = py.runPython(`pose(${phase / 4})`);
     const cells = result.toJs().slice();
     result.destroy();

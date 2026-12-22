@@ -7,7 +7,7 @@
 <style>
   body {margin:0;background:#050505;display:grid;place-items:center;height:100vh;height:100dvh}
   canvas {width:min(100vw,56.25vh);width:min(100vw,56.25dvh);height:auto;cursor:pointer;touch-action:manipulation}
-  #intro {position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  #intro {position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;
     color:#fff2e9;text-align:center;background:radial-gradient(ellipse at 50% 47%,#37151f 0%,#180c12 38%,#080507 80%);
     transition:opacity .5s}
   #intro::before,#intro::after {content:"✦";position:absolute;top:24%;left:18%;color:#ffc597;
@@ -24,6 +24,7 @@
   #play:focus-visible {outline:2px solid white;outline-offset:13px}
   #play:active {transform:scale(.94)}
   #play svg {width:45%;margin-left:6%}
+  #flight {position:fixed;inset:0;margin:auto;pointer-events:none;mix-blend-mode:screen}
   @keyframes pulse {to {transform:scale(1.12);opacity:.3}}
   @media(prefers-reduced-motion:reduce){#play::after{animation:none}}
 </style>
@@ -48,7 +49,16 @@
 <canvas hidden width="1080" height="1920" tabindex="0" role="button"
   aria-label="Doce tulipanes rosados hechos de letras. Pulsa para volver a formar el ramo."></canvas>
 <script type="module">
-const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d",{alpha:false});
+function resize(){
+  const w=Math.min(innerWidth,innerHeight*9/16);
+  const width=Math.min(1080,Math.ceil(w*Math.min(Math.max(devicePixelRatio,1.5),2)/9)*9);
+  if(width===canvas.width || !width) return;
+  canvas.width=width; canvas.height=width*16/9;
+  ctx.setTransform(width/1080,0,0,width/1080,0,0);
+}
+resize();
+addEventListener("resize",resize);
 const bg = new Image();
 bg.src = "light.webp";
 async function binary(name) {
@@ -57,11 +67,13 @@ async function binary(name) {
   return new Uint8Array(await response.arrayBuffer());
 }
 const intro=document.querySelector("#intro"), play=document.querySelector("#play");
-let atlas, initial;
+const preload=()=>Promise.all([binary("glyphs.bin"),binary("start.bin"),bg.decode()]).then(begin);
+let ready=preload().catch(()=>null);
 play.onclick=async()=>{
   play.disabled=true;
+  let run;
   try {
-    [atlas,initial]=await Promise.all([binary("glyphs.bin"),binary("start.bin"),bg.decode()]);
+    run=await ready || await preload();
   } catch {
     intro.querySelector("p").textContent="Toca para volver a intentar";
     play.disabled=false;
@@ -70,17 +82,19 @@ play.onclick=async()=>{
   canvas.hidden=false;
   intro.style.opacity="0";
   setTimeout(()=>intro.remove(),500);
-  begin();
+  run();
 };
-function begin(){
+function begin([atlas,initial]){
 const poses = [], pieces = [];
 function paint(cells, first=false) {
   const layer = document.createElement("canvas");
   layer.width=1080; layer.height=1920;
   const brush=layer.getContext("2d"), frame=brush.createImageData(1080,1920);
   const pixels=frame.data;
+  let count=0;
   for (let i=0; i<cells.length; i+=4) {
     if (!cells[i+3]) continue;
+    count++;
     const x=(i/4%216)*5, y=Math.floor(i/864)*9;
     if(first) pieces.push({x,y,delay:(1720-y)*.0013+Math.random()*.62,
       drift:(Math.random()-.5)*800, lift:100+Math.random()*420});
@@ -92,18 +106,84 @@ function paint(cells, first=false) {
     }
   }
   brush.putImageData(frame,0,0);
-  layer.letters=cells.reduce((n,v,i)=>n+(i%4===3 && v>0),0);
+  layer.letters=count;
   return layer;
 }
 poses[4]=paint(initial,true);
-const worker=new Worker("worker.js");
+pieces.sort((a,b)=>a.delay-b.delay);
+const flight=document.createElement("canvas");
+flight.id="flight"; flight.hidden=true;
+flight.width=canvas.width; flight.height=canvas.height;
+document.body.append(flight);
+let drawFlight;
+try {
+  const gl=flight.getContext("webgl2",{antialias:false,depth:false,stencil:false});
+  if(gl){
+    const program=gl.createProgram();
+    function shader(type,source){
+      const s=gl.createShader(type);
+      gl.shaderSource(s,source); gl.compileShader(s); gl.attachShader(program,s);
+    }
+    shader(gl.VERTEX_SHADER,`#version 300 es
+      layout(location=0) in vec2 pos;
+      layout(location=1) in vec2 drift;
+      layout(location=2) in float delay;
+      uniform float time;
+      out vec2 uv;
+      out float opacity;
+      void main(){
+        vec2 corner=vec2(gl_VertexID&1,gl_VertexID>>1)*vec2(5.,9.);
+        vec2 size=vec2(1080.,1920.);
+        uv=(pos+corner)/size;
+        float u=clamp((time-delay)/1.1,0.,1.);
+        opacity=min(1.,3.*u);
+        float k=1.-u;
+        vec2 p=uv+drift*(k*k*k)/size;
+        gl_Position=vec4(p*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);
+      }`);
+    shader(gl.FRAGMENT_SHADER,`#version 300 es
+      precision highp float;
+      uniform sampler2D bouquet;
+      in vec2 uv;
+      in float opacity;
+      out vec4 color;
+      void main(){color=texture(bouquet,uv)*opacity;}`);
+    gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const time=gl.getUniformLocation(program,"time");
+    const points=new Float32Array(pieces.length*5);
+    pieces.forEach((p,i)=>points.set([p.x,p.y,p.drift,p.lift,p.delay],i*5));
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,points,gl.STATIC_DRAW);
+    for(let i=0;i<3;i++){
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,i===2?1:2,gl.FLOAT,false,20,i*8);
+      gl.vertexAttribDivisor(i,1);
+    }
+    gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,poses[4]);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE,gl.ONE);
+    drawFlight=(t,n)=>{
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform1f(time,t);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n);
+    };
+    flight.onwebglcontextlost=()=>{flight.hidden=true;drawFlight=null};
+  }
+} catch(error){console.warn(error)}
 let bloomStart;
+function loadBloom(){
+const worker=new Worker("worker.js");
 worker.onmessage=({data})=>{
   if(data.error) { console.error(data.error); return; }
   poses[data.phase]=paint(data.cells);
   canvas.dataset.poses=poses.filter(Boolean).length;
   if(poses.filter(Boolean).length===5) bloomStart=performance.now();
 };
+}
 const rand=Math.random, sin=Math.sin;
 const petals=Array.from({length:32},(_,i)=>({
   x:i%2?rand()*285:795+rand()*285, y:rand()*2050, v:68+rand()*98,
@@ -130,15 +210,17 @@ function fall(t,front) {
     ctx.restore();
   }
 }
-let start=performance.now(), last=0;
-function replay(){start=performance.now()}
+const numbers=new Intl.NumberFormat("en-US");
+let elapsed=0, last=0, visible=0, loading=false;
+function replay(){last=performance.now(); elapsed=0; visible=0}
 canvas.onclick=replay;
 canvas.onkeydown=e=>{if(e.key==="Enter"||e.key===" ") replay()};
 function animate(now) {
   requestAnimationFrame(animate);
-  if(now-last<30) return;
+  if(now-last<12) return;
+  elapsed+=Math.min(now-last,50);
   last=now;
-  const t=(now-start)/1000;
+  const t=elapsed/1000;
   ctx.drawImage(bg,0,0);
   for(const [x,y,a] of dust){
     ctx.globalAlpha=.45+.4*sin(t*2+a);
@@ -150,17 +232,24 @@ function animate(now) {
   let letters=0, bloom=96;
   ctx.globalCompositeOperation="lighter";
   if(t<3.95) {
-    // Assemble the actual glyphs from the bow up to the tips of the flowers.
-    for(const p of pieces){
-      const u=(t-p.delay)/1.1;
-      if(u<=0) continue;
-      letters++;
-      const k=Math.max(0,1-u)**3;
-      ctx.globalAlpha=Math.min(1,u*3);
-      ctx.drawImage(poses[4],p.x,p.y,5,9,p.x+p.drift*k,p.y+p.lift*k,5,9);
+    while(visible<pieces.length && pieces[visible].delay<=t) visible++;
+    letters=visible;
+    if(drawFlight){
+      if(flight.hidden) flight.hidden=false;
+      drawFlight(t,visible);
+    } else {
+      // Low-cost path for devices without WebGL.
+      for(let y=0;y<1920;y+=24){
+        const u=Math.min(1,(t-(1720-y)*.0013-.25)/1.1);
+        if(u<=0) continue;
+        ctx.globalAlpha=u;
+        ctx.drawImage(poses[4],0,y,1080,24,80*sin(y)*(1-u)**3,y+360*(1-u)**3,1080,24);
+      }
     }
     ctx.globalAlpha=1;
   } else {
+    if(!flight.hidden) flight.hidden=true;
+    if(!loading){loading=true;loadBloom()}
     const age=bloomStart ? Math.max(0,Math.min(now-bloomStart,(t-3.95)*1000)) : 0;
     const phase=2+2*Math.cos(age*.00075), lo=Math.floor(phase);
     const wind=Math.min(1,t-3.95)*(26*sin(t*1.36)+8*sin(t*2.1));
@@ -170,10 +259,11 @@ function animate(now) {
       if(!weight) continue;
       letters+=weight*poses[index].letters;
       ctx.globalAlpha=weight;
-      for(let y=0;y<1920;y+=12) {
+      for(let y=0;y<1296;y+=24) {
         const bend=Math.max(0,1-y/1310);
-        ctx.drawImage(poses[index],0,y,1080,12,wind*bend*bend,y,1080,12);
+        ctx.drawImage(poses[index],0,y,1080,24,wind*bend*bend,y,1080,24);
       }
+      ctx.drawImage(poses[index],0,1296,1080,624,0,1296,1080,624);
     }
     ctx.globalAlpha=1;
   }
@@ -184,9 +274,9 @@ function animate(now) {
   ctx.fillText("diamondart.dev",56,1758);
   ctx.fillStyle="#828282";
   ctx.fillText(`tulips 12   bloom ${bloom}%`,56,1796);
-  ctx.fillText(`letters ${Math.round(letters).toLocaleString("en-US")}`,56,1834);
+  ctx.fillText(`letters ${numbers.format(Math.round(letters))}`,56,1834);
 }
-requestAnimationFrame(animate);
+return ()=>{replay(); requestAnimationFrame(animate)};
 }
 </script>
 </html>
