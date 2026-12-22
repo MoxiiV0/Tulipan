@@ -53,7 +53,7 @@ def pose(amount):
 model = {}
 exec((out / "render.py").read_text(encoding="utf8"), model)
 (out / "start.bin").write_bytes(model["pose"](1))
-for name in ("index.html", "worker.js"):
+for name in ("index.html", "worker.js", "recuerdo.webp"):
     shutil.copyfile(root / name, out / name)
 for name in ("render.py", "light.webp", "start.bin", "glyphs.bin"):
     shutil.copyfile(out / name, root / name)

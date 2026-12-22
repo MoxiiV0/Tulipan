@@ -13,7 +13,8 @@
   #intro::before,#intro::after {content:"✦";position:absolute;top:24%;left:18%;color:#ffc597;
     text-shadow:63vw 12vh 4px #ffce9b,-4vw 45vh 1px #ffd9b3,59vw 54vh 2px #ffbd97;opacity:.62;font-size:11px}
   #intro::after {top:13%;left:26%;font-size:6px;text-shadow:42vw 6vh #fb9,57vw 50vh #fba,4vw 68vh #fb9}
-  #berry {width:clamp(56px,11vmin,91px);height:min(16vh,100px);filter:drop-shadow(0 6px 22px #f1486938)}
+  #recuerdo {width:min(78vw,48vh,390px);height:auto;border-radius:18px;
+    border:1px solid #ffb1be66;box-shadow:0 8px 34px #f148692b}
   h1 {font:normal clamp(30px,8.8vw,67px)/1.18 Georgia,serif;letter-spacing:-.035em;margin:3vh 0 0}
   em {color:#ffa7b6}
   p {font:italic clamp(20px,5.3vw,34px)/1.3 Georgia,serif;color:#f4ceca;margin:1vh 0 6vh}
@@ -29,17 +30,7 @@
   @media(prefers-reduced-motion:reduce){#play::after{animation:none}}
 </style>
 <section id="intro">
-  <svg id="berry" viewBox="0 0 100 100" aria-hidden="true">
-    <defs><radialGradient id="fruit" cx=".32" cy=".26" r=".79">
-      <stop stop-color="#ffabb3"/><stop offset=".48" stop-color="#ff5674"/><stop offset="1" stop-color="#b41846"/>
-    </radialGradient></defs>
-    <g transform="rotate(12 50 50)">
-      <path fill="url(#fruit)" d="M50 28C13 11 4 47 24 72Q50 109 76 72C96 46 86 11 50 28"/>
-      <path fill="#9abe82" d="M49 25Q46 15 54 6L58 9Q51 16 53 24Q68 12 81 20L61 28Q71 30 74 40L53 32L48 44L43 32L25 39Q29 31 39 28L19 21Q32 14 49 25"/>
-      <path stroke="#ffe6ae" stroke-width="3.5" stroke-linecap="round" d="M23 45l1 3m12-3 1 3m20-4v3m15-2-1 3M30 58l1 3m14-5v3m16-2-1 3M39 70l1 3m14-3-1 3m-6 6v2"/>
-    </g>
-    <path fill="#ffe2b8" d="M88 5q0 11 9 11-9 0-9 11 0-11-9-11 9 0 9-11M10 59q0 8 6 8-6 0-6 8 0-8-6-8 6 0 6-8"/>
-  </svg>
+  <img id="recuerdo" src="recuerdo.webp" width="1000" height="674" fetchpriority="high" alt="Dos avatares juntos bajo la luna, con luces rojas">
   <h1>Hola mi <em>fresita</em></h1>
   <p>te tengo un regalito</p>
   <button id="play" aria-label="Reproducir el regalo">
