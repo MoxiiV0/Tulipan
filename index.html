@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tulipan - Ramo de tulipanes</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #050505; color: #fff; font-family: system-ui, -apple-system, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .ui {
+    position: absolute;
+    bottom: 20px;
+    left: 20px;
+    pointer-events: none;
+    text-shadow: 0 0 8px rgba(0,0,0,0.8);
+  }
+  .ui h1 { font-size: 1.4rem; margin-bottom: 6px; letter-spacing: 2px; opacity: 0.9; }
+  .ui p { font-size: 0.85rem; opacity: 0.6; line-height: 1.4; }
+  .hint {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    font-size: 0.8rem;
+    opacity: 0.5;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="ui">
+  <h1>Tulipan</h1>
+  <p>Ramo de tulipanes generado en el navegador</p>
+</div>
+<div class="hint">Cualquier dispositivo · Sin instalar nada</div>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', { alpha: false });
+
+let width, height;
+function resize() {
+  width = canvas.width = window.innerWidth;
+  height = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---- Paleta ----
+const PINK   = [246, 112, 146];
+const DEEP   = [206, 30, 86];
+const PALE   = [255, 230, 226];
+const BASE   = [244, 226, 170];
+const STEM   = [112, 150, 70];
+const LEAF_L = [116, 160, 66];
+const LEAF_D = [22, 56, 26];
+const PAPER_L= [250, 228, 196];
+const PAPER_D= [150, 108, 76];
+const RIBBON_L= [255, 176, 180];
+const RIBBON_D= [176, 78, 92];
+const SUN    = [255, 232, 198];
+const SHADE  = [228, 184, 170];
+
+const TAU = Math.PI * 2;
+const rngSeed = 7;
+function rng() {
+  // simple LCG
+  rngSeed; // placeholder
+}
+let seed = 7;
+function random() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return (seed >>> 0) / 0xffffffff;
+}
+function randomRange(a, b) { return a + random() * (b - a); }
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+function mixColor(c1, c2, t) {
+  return [
+    Math.round(lerp(c1[0], c2[0], t)),
+    Math.round(lerp(c1[1], c2[1], t)),
+    Math.round(lerp(c1[2], c2[2], t))
+  ];
+}
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+// ---- Dibujo de pétalo ----
+function drawPetal(cx, cy, angle, r, h, openT, colorBase) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  // forma de pétalo simple (lente)
+  const w = r * 0.35;
+  ctx.ellipse(0, -h * 0.5, w, h * 0.5, 0, 0, TAU);
+  ctx.closePath();
+  const grad = ctx.createRadialGradient(0, -h * 0.2, h * 0.05, 0, -h * 0.2, h * 0.6);
+  const edge = mixColor(colorBase, DEEP, 0.35 * (1 - openT));
+  grad.addColorStop(0, `rgb(${colorBase[0]},${colorBase[1]},${colorBase[2]})`);
+  grad.addColorStop(1, `rgb(${edge[0]},${edge[1]},${edge[2]})`);
+  ctx.fillStyle = grad;
+  ctx.globalAlpha = 0.85 + 0.15 * openT;
+  ctx.fill();
+  ctx.restore();
+}
+
+// ---- Tallo ----
+function drawStem(x0, y0, x1, y1, segments = 20) {
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  for (let i = 1; i <= segments; i++) {
+    const t = i / segments;
+    const sx = x0 + (x1 - x0) * t + Math.sin(t * TAU * 1.5) * 2 * (1 - t);
+    const sy = y0 + (y1 - y0) * t;
+    ctx.lineTo(sx, sy);
+  }
+  ctx.strokeStyle = `rgb(${STEM[0]},${STEM[1]},${STEM[2]})`;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+}
+
+// ---- Hoja ----
+function drawLeaf(cx, cy, angle, length, width) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(length * 0.4, -width, length, 0);
+  ctx.quadraticCurveTo(length * 0.4, width, 0, 0);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, -width, 0, width);
+  grad.addColorStop(0, `rgb(${LEAF_D[0]},${LEAF_D[1]},${LEAF_D[2]})`);
+  grad.addColorStop(1, `rgb(${LEAF_L[0]},${LEAF_L[1]},${LEAF_L[2]})`);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.restore();
+}
+
+// ---- Flor completa ----
+function drawTulip(cx, cy, size, openT, hueShift = 0) {
+  const petals = 6;
+  const petalH = 90 * size;
+  const petalR = 30 * size;
+  // centro de color
+  const centerColor = mixColor(PALE, PINK, 0.5 + 0.5 * openT);
+  for (let p = 0; p < petals; p++) {
+    const angle = (TAU * p / petals) - Math.PI / 2;
+    drawPetal(cx, cy, angle, petalR, petalH, openT, centerColor);
+  }
+  // corazón
+  ctx.beginPath();
+  ctx.arc(cx, cy, 6 * size, 0, TAU);
+  ctx.fillStyle = `rgb(${BASE[0]},${BASE[1]},${BASE[2]})`;
+  ctx.fill();
+}
+
+// ---- Escena ----
+function draw() {
+  // fondo degradado suave
+  const bg = ctx.createLinearGradient(0, 0, 0, height);
+  bg.addColorStop(0, '#0a0a0a');
+  bg.addColorStop(1, '#050505');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // sol suave arriba izquierda
+  const sunGrad = ctx.createRadialGradient(width * 0.25, height * 0.15, 0, width * 0.25, height * 0.15, width * 0.6);
+  sunGrad.addColorStop(0, `rgba(${SUN[0]},${SUN[1]},${SUN[2]},0.35)`);
+  sunGrad.addColorStop(1, `rgba(${SUN[0]},${SUN[1]},${SUN[2]},0)`);
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath();
+  ctx.arc(width * 0.25, height * 0.15, width * 0.6, 0, TAU);
+  ctx.fill();
+
+  const cx = width / 2;
+  const cy = height * 0.62;
+  const time = Date.now() / 2000;
+  const breath = 0.5 + 0.5 * Math.sin(time);
+  const baseOpen = 0.6 + 0.3 * breath;
+
+  // papel envolvente (silueta simple)
+  ctx.save();
+  ctx.translate(cx, cy + 40);
+  ctx.beginPath();
+  ctx.moveTo(-100, 0);
+  ctx.lineTo(-60, 120);
+  ctx.lineTo(0, 160);
+  ctx.lineTo(60, 120);
+  ctx.lineTo(100, 0);
+  ctx.quadraticCurveTo(0, -40, -100, 0);
+  ctx.closePath();
+  const paperGrad = ctx.createLinearGradient(0, 160, 0, 0);
+  paperGrad.addColorStop(0, `rgb(${PAPER_D[0]},${PAPER_D[1]},${PAPER_D[2]})`);
+  paperGrad.addColorStop(1, `rgb(${PAPER_L[0]},${PAPER_L[1]},${PAPER_L[2]})`);
+  ctx.fillStyle = paperGrad;
+  ctx.globalAlpha = 0.85;
+  ctx.fill();
+  ctx.restore();
+
+  // lazo
+  ctx.save();
+  ctx.translate(cx, cy + 90);
+  ctx.beginPath();
+  ctx.moveTo(-20, 0);
+  ctx.quadraticCurveTo(-40, -40, 0, -20);
+  ctx.quadraticCurveTo(40, -40, 20, 0);
+  ctx.closePath();
+  ctx.fillStyle = `rgb(${RIBBON_L[0]},${RIBBON_L[1]},${RIBBON_L[2]})`;
+  ctx.fill();
+  ctx.restore();
+
+  // tallos y flores
+  const flowerCount = 10;
+  for (let f = 0; f < flowerCount; f++) {
+    const angle = (TAU * f / flowerCount) - TAU * 0.08;
+    const reach = 150 + 80 * Math.sin(f * 0.7);
+    const fx = cx + Math.cos(angle) * reach;
+    const fy = cy + Math.sin(angle) * reach * 0.6 - 60;
+    const openT = clamp(baseOpen + 0.15 * Math.sin(time + f), 0.3, 1);
+    const size = 0.8 + 0.4 * random();
+
+    drawStem(cx, cy + 10, fx, fy);
+    drawTulip(fx, fy, size, openT);
+  }
+
+  // hojas alrededor
+  for (let l = 0; l < 6; l++) {
+    const angle = (TAU * l / 6) - Math.PI / 3;
+    const lx = cx + Math.cos(angle) * 120;
+    const ly = cy + Math.sin(angle) * 80 + 40;
+    drawLeaf(lx, ly, angle + Math.PI / 4, 70 + random() * 30, 18 + random() * 10);
+  }
+
+  // pétalos sueltos cayendo (decorativo)
+  ctx.fillStyle = `rgba(${PALE[0]},${PALE[1]},${PALE[2]},0.6)`;
+  for (let p = 0; p < 15; p++) {
+    const px = (Math.sin(time * 0.5 + p) * 0.5 + 0.5) * width;
+    const py = ((time * 20 + p * 40) % (height + 60)) - 30;
+    const s = 3 + random() * 5;
+    ctx.beginPath();
+    ctx.arc(px, py, s, 0, TAU);
+    ctx.fill();
+  }
+}
+
+function loop() {
+  draw();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
